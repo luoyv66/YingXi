@@ -1,0 +1,899 @@
+/* ==================== M6: 主线脉络（倒置汇流树 / 叶脉汇聚可视化面板） ==================== */
+.ml-sidebar-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: all 0.14s ease;
+}
+.ml-sidebar-item:hover {
+  background: var(--bg-subtle);
+}
+.ml-sidebar-item.active {
+  background: var(--accent-soft);
+  border-color: rgba(37, 99, 235, 0.24);
+}
+.ml-sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ml-sidebar-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ml-sidebar-item.active .ml-sidebar-title {
+  color: var(--accent);
+}
+.ml-sidebar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.ml-mini-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+.ml-mini-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #60a5fa 0%, #2563eb 100%);
+  transition: width 0.35s ease;
+}
+
+/* Mainline Base Info & Resources Strip (compact 1-line by default, expandable) */
+.ml-graph-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px 14px 12px;
+  box-sizing: border-box;
+  gap: 8px;
+}
+.ml-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 7px 12px;
+  margin-bottom: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+.ml-meta-bar.expanded {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  padding: 10px 12px;
+  max-height: 136px;
+  overflow-y: auto;
+}
+.ml-meta-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+}
+.ml-meta-bar.expanded .ml-meta-chips {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.ml-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  background: var(--bg-subtle);
+  color: var(--fg-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.ml-meta-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ml-meta-pill.wx { background: rgba(34, 197, 94, 0.10); color: #15803d; border-color: rgba(34, 197, 94, 0.25); }
+.ml-meta-pill.qq { background: rgba(14, 165, 233, 0.10); color: #0369a1; border-color: rgba(14, 165, 233, 0.25); }
+.ml-meta-pill.note { background: rgba(139, 92, 246, 0.10); color: #6d28d9; border-color: rgba(139, 92, 246, 0.25); }
+.ml-meta-pill.link { background: rgba(37, 99, 235, 0.09); color: var(--accent); border-color: rgba(37, 99, 235, 0.24); }
+.ml-leaf-card.kind-link { border-left-color: #2563eb; }
+
+/* Main Canvas Shell */
+.ml-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+.ml-canvas-viewport {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 300px;
+  overflow: hidden;
+  border-radius: 15px;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(circle at 86% 50%, rgba(59, 130, 246, 0.08) 0%, transparent 44%),
+    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.22) 1px, transparent 0);
+  background-size: 100% 100%, 22px 22px;
+  background-color: var(--bg-canvas);
+  cursor: grab;
+  user-select: none;
+  box-sizing: border-box;
+}
+.ml-canvas-viewport.panning {
+  cursor: grabbing;
+}
+body.theme-dark .ml-canvas-viewport {
+  background:
+    radial-gradient(circle at 86% 50%, rgba(59, 130, 246, 0.14) 0%, transparent 46%),
+    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.14) 1px, transparent 0);
+  background-size: 100% 100%, 22px 22px;
+  background-color: var(--bg-canvas);
+}
+
+.ml-canvas-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 58px;
+  padding: 40px 44px;
+  min-width: 820px;
+  min-height: 440px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.ml-canvas-hud {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.10);
+}
+.ml-canvas-hint {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 10;
+  font-size: 11px;
+  color: var(--fg-muted);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 9px;
+  opacity: 0.88;
+  pointer-events: none;
+}
+.ml-leaf-card.is-next-step {
+  border-color: rgba(37, 99, 235, 0.52);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12), 0 6px 18px rgba(37, 99, 235, 0.12);
+}
+.ml-next-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--accent);
+}
+.ml-branch-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 3px;
+}
+.ml-src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(34, 197, 94, 0.11);
+  color: #15803d;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  cursor: pointer;
+}
+.ml-src-chip.qq {
+  background: rgba(14, 165, 233, 0.11);
+  color: #0369a1;
+  border-color: rgba(14, 165, 233, 0.25);
+}
+
+.ml-vein-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+}
+
+.ml-branches-stack {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ml-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 54px;
+}
+
+/* Upstream Leaf Column (left) */
+.ml-leaf-col {
+  width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ml-leaf-card {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid #94a3b8;
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+.ml-leaf-card:hover {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.09);
+}
+.ml-leaf-card.kind-todo { border-left-color: #3b82f6; }
+.ml-leaf-card.kind-chat.plat-wechat { border-left-color: #22c55e; }
+.ml-leaf-card.kind-chat.plat-qq { border-left-color: #0ea5e9; }
+.ml-leaf-card.kind-radar { border-left-color: #f59e0b; background: rgba(254, 252, 232, 0.55); }
+body.theme-dark .ml-leaf-card.kind-radar { background: rgba(245, 158, 11, 0.08); }
+.ml-leaf-card.kind-note { border-left-color: #8b5cf6; }
+.ml-leaf-card.kind-artifact { border-left-color: #ec4899; }
+.ml-leaf-card.is-done {
+  border-left-color: #2563eb;
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.05) 0%, var(--bg-card) 55%);
+}
+.ml-leaf-card.is-inbox {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.ml-leaf-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.ml-leaf-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-card);
+  color: transparent;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-top: 1px;
+  padding: 0;
+  transition: all 0.14s ease;
+}
+.ml-leaf-check.done {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+.ml-leaf-title {
+  font-size: 12.2px;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.4;
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.ml-leaf-card.is-done .ml-leaf-title {
+  color: var(--fg-2);
+}
+.ml-leaf-snip {
+  font-size: 11px;
+  color: var(--fg-muted);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding-left: 23px;
+}
+.ml-leaf-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-left: 23px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+.ml-leaf-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ml-leaf-tag.inbox {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  font-weight: 600;
+}
+.ml-leaf-empty {
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.35);
+}
+body.theme-dark .ml-leaf-empty { background: rgba(255, 255, 255, 0.03); }
+.ml-leaf-empty:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Midstream Branch Card (center) */
+.ml-branch-card {
+  width: 224px;
+  flex-shrink: 0;
+  background: var(--bg-card);
+  border: 1.5px solid var(--border);
+  border-radius: 13px;
+  padding: 12px 13px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  position: relative;
+}
+.ml-branch-card.st-done {
+  border-color: rgba(37, 99, 235, 0.45);
+  box-shadow: 0 6px 22px rgba(37, 99, 235, 0.12);
+}
+.ml-branch-card.st-blocked {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.ml-branch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ml-branch-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.ml-branch-pct {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.ml-branch-kws {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ml-kw-chip {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+}
+.ml-branch-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+}
+
+/* Convergence Goal Hub (right) */
+.ml-goal-hub {
+  position: relative;
+  z-index: 2;
+  width: 232px;
+  flex-shrink: 0;
+  background: linear-gradient(160deg, var(--bg-card) 0%, rgba(37, 99, 235, 0.06) 100%);
+  border: 1.5px solid rgba(37, 99, 235, 0.36);
+  border-radius: 18px;
+  padding: 18px 16px;
+  box-shadow: 0 14px 36px rgba(37, 99, 235, 0.13);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.ml-ring-wrap {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ml-ring-label {
+  position: absolute;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--accent);
+}
+.ml-goal-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg);
+  line-height: 1.4;
+}
+.ml-goal-vision {
+  font-size: 12px;
+  color: var(--fg-2);
+  line-height: 1.55;
+}
+.ml-goal-stats {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-top: 2px;
+}
+.ml-goal-stat-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.ml-goal-stat-box strong {
+  display: block;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+/* List View */
+.ml-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ml-list-branch {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ==================== 地图式 5 级缩放「情报水系」双轨样式 ==================== */
+.ml-lod-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(13, 148, 136, 0.11);
+  color: #0f766e;
+  border: 1px solid rgba(13, 148, 136, 0.25);
+  white-space: nowrap;
+}
+body.theme-dark .ml-lod-pill {
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+  border-color: rgba(45, 212, 191, 0.28);
+}
+.ml-lod-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: #14b8a6;
+  flex-shrink: 0;
+}
+
+.ml-upstream-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.ml-track-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+.ml-track-label.intel {
+  color: #0f766e;
+}
+body.theme-dark .ml-track-label.intel {
+  color: #5eead4;
+}
+
+/* 情报水系横向分级展开树（左 L4要点 ← L3周期 ← L2信源聚落 → 右 支流） */
+.ml-intel-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(20, 184, 166, 0.26);
+}
+.ml-intel-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 34px;
+}
+.ml-intel-periods-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ml-intel-period-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 30px;
+}
+.ml-intel-items-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 274px;
+  flex-shrink: 0;
+}
+
+/* L2: 信源聚落节点 */
+.ml-intel-source-node {
+  width: 236px;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, rgba(240, 253, 250, 0.92) 0%, var(--bg-card) 75%);
+  border: 1px solid rgba(20, 184, 166, 0.34);
+  border-left: 3px solid #14b8a6;
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(13, 148, 136, 0.06);
+  transition: all 0.15s ease;
+}
+body.theme-dark .ml-intel-source-node {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.14) 0%, var(--bg-card) 80%);
+}
+.ml-intel-source-node:hover,
+.ml-intel-source-node.expanded {
+  border-color: #0d9488;
+  box-shadow: 0 4px 14px rgba(13, 148, 136, 0.16);
+}
+.ml-intel-source-node.plat-qq {
+  border-left-color: #0ea5e9;
+}
+.ml-intel-source-node.plat-wechat {
+  border-left-color: #10b981;
+}
+.ml-intel-src-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ml-intel-src-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ml-intel-src-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #10b981;
+  flex-shrink: 0;
+}
+.ml-intel-src-dot.qq { background: #0ea5e9; }
+.ml-intel-src-dot.briefing { background: #8b5cf6; }
+.ml-intel-src-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ml-intel-cnt-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(13, 148, 136, 0.12);
+  color: #0f766e;
+}
+body.theme-dark .ml-intel-cnt-pill { color: #5eead4; }
+.ml-intel-unread-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+body.theme-dark .ml-intel-unread-pill { color: #fcd34d; }
+.ml-intel-src-sub {
+  font-size: 10.8px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* L3: 周期简报节点（市级：周/日汇总） */
+.ml-intel-period-node {
+  width: 214px;
+  flex-shrink: 0;
+  background: var(--bg-card);
+  border: 1px solid rgba(20, 184, 166, 0.30);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  transition: all 0.15s ease;
+}
+.ml-intel-period-node:hover,
+.ml-intel-period-node.expanded {
+  border-color: #0d9488;
+  background: rgba(240, 253, 250, 0.6);
+}
+body.theme-dark .ml-intel-period-node:hover,
+body.theme-dark .ml-intel-period-node.expanded {
+  background: rgba(13, 148, 136, 0.14);
+}
+.ml-intel-period-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.ml-intel-period-meta {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+/* L4: 每日/单主题要点卡片（县级） + L5 原文溯源（乡镇级） */
+.ml-intel-item-node {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid #14b8a6;
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.ml-intel-item-node.is-unread {
+  border-color: rgba(245, 158, 11, 0.38);
+  border-left-color: #f59e0b;
+}
+.ml-intel-item-node.is-promoted {
+  border-left-color: #2563eb;
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.05) 0%, var(--bg-card) 60%);
+}
+.ml-intel-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(13, 148, 136, 0.12);
+  color: #0f766e;
+}
+.ml-intel-tag.tag-decision { background: rgba(139, 92, 246, 0.14); color: #6d28d9; }
+.ml-intel-tag.tag-blocker { background: rgba(239, 68, 68, 0.13); color: #b91c1c; }
+.ml-intel-tag.tag-todo { background: rgba(37, 99, 235, 0.13); color: #1d4ed8; }
+.ml-intel-tag.tag-clue { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+
+.ml-intel-item-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+  line-height: 1.4;
+}
+.ml-intel-item-sum {
+  font-size: 11px;
+  color: var(--fg-2);
+  line-height: 1.5;
+}
+/* L5 原始溯源片段 */
+.ml-intel-raw-box {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border-left: 2px solid #94a3b8;
+  font-size: 10.6px;
+  color: var(--fg-muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.ml-intel-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+}
+
+/* L1 全景模式支流紧凑情报胶囊 */
+.ml-branch-intel-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(13, 148, 136, 0.09);
+  color: #0f766e;
+  border: 1px solid rgba(13, 148, 136, 0.24);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.ml-branch-intel-pill:hover {
+  background: rgba(13, 148, 136, 0.16);
+}
+body.theme-dark .ml-branch-intel-pill {
+  color: #5eead4;
+}
+
+/* 悬浮轻浮层快览卡（独立于缩放比例，永远清晰可读） */
+.ml-intel-hover-pop {
+  position: absolute;
+  z-index: 30;
+  width: 316px;
+  max-height: 360px;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid rgba(20, 184, 166, 0.36);
+  border-radius: 12px;
+  padding: 11px 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: mlPopIn 0.14s ease;
+}
+@keyframes mlPopIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.ml-hover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.ml-hover-entry {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ml-hover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}

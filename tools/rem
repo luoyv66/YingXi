@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+TOOLS_DIR="$(cd "$(dirname "$0")" && pwd)"
+export PYTHONUTF8=1
+. "${TOOLS_DIR}/find_python.sh"
+exec "${QW_PY}" -X utf8 "${TOOLS_DIR}/rem.py" "$@"

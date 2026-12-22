@@ -1,0 +1,20 @@
+{
+  "defaultAi": "antigravity",
+  "vaultName": "应汐记忆库",
+  "vaultRoot": "{{VAULT_ROOT_JSON}}",
+  "aiWorkdir": "{{VAULT_ROOT_JSON}}",
+  "hubAgents": "{{VAULT_ROOT_JSON}}/00_总控台/AGENTS.md",
+  "relationAgents": "{{VAULT_ROOT_JSON}}/01_关系库/AGENTS.md",
+  "remPy": "{{TOOLS_DIR_JSON}}/rem.py",
+  "remCmd": "{{TOOLS_DIR_JSON}}/rem",
+  "wxArchivePy": "{{TOOLS_DIR_JSON}}/wx_archive.py",
+  "wxExportRoots": [
+    "{{WX_EXPORT_DIR_JSON}}"
+  ],
+  "wechatArchive": true,
+  "geminiWebUrl": "https://gemini.google.com/app",
+  "geminiCliCommand": "gemini",
+  "pythonExe": "{{PYTHON_EXE_JSON}}",
+  "antigravityExe": "{{ANTIGRAVITY_EXE_JSON}}",
+  "dsExe": "{{DS_EXE_JSON}}"
+}
