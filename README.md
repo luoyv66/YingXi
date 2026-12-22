@@ -4,7 +4,7 @@
 
 ### 个人记忆与 AI 助理（Local-First Personal Memory & AI Copilot）
 
-*「汐落，万象澄。以时为脉，留住当留之念。」*
+*「汐落，万象澄。以时为脉，留当留之念。」*
 
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111827?style=flat-square&logo=apple)](#快速开始)
 [![Vault](https://img.shields.io/badge/Obsidian-Vault--First%20SSOT-7c3aed?style=flat-square&logo=obsidian)](#核心底座与架构)
