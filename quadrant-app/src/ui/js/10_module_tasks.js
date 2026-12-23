@@ -579,7 +579,10 @@ function renderTasksMain(overrideTab = null, bodyOnly = false) {
           batchSearchEl
         ]),
         el("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } }, [
-          el("label", { style: { display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", cursor: "pointer", color: "var(--fg-2)" } }, [
+          el("label", {
+            title: "勾选后将忽略已有档案与增量水位线，强制重新全库剖析；日常建档/增量更新请保持取消勾选",
+            style: { display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", cursor: "pointer", color: UI.batchForce ? "#dc2626" : "var(--fg-2)", fontWeight: UI.batchForce ? "600" : "400" }
+          }, [
             (() => {
               const cb = el("input", {
                 type: "checkbox",
@@ -622,6 +625,7 @@ function renderTasksMain(overrideTab = null, bodyOnly = false) {
                 model: chosenBatchModel.model || ""
               }));
               UI.batchSelected = {};
+              UI.batchForce = false;
               UI.tasksTab = "queue";
               enqueueTaskItems(tasks, "batch", false);
             }
@@ -665,7 +669,7 @@ function renderTasksMain(overrideTab = null, bodyOnly = false) {
                         it.isWhitelisted ? el("span", { className: "tc-pill vip", text: "重点优先" }) : null,
                         el("span", { className: `tc-pill ${rb.cls}`, text: rb.txt })
                       ]),
-                      el("div", { style: { fontSize: "11.5px", color: "var(--fg-muted)", marginTop: "2px" }, text: `${it.subtitle ? it.subtitle + " · " : ""}全库共 ${it.totalMsgs} 条记录${it.lastUpdated ? " · 上次剖析 " + it.lastUpdated : " · 尚未生成档案"}${it.lastTime ? " · 最近活跃 " + it.lastTime : ""}` })
+                      el("div", { style: { fontSize: "11.5px", color: "var(--fg-muted)", marginTop: "2px" }, text: `${it.subtitle ? it.subtitle + " · " : ""}全库共 ${it.totalMsgs} 条记录${it.lastUpdated ? " · 上次剖析 " + it.lastUpdated : (it.hasCard ? " · 已建档" : " · 尚未生成档案")}${it.lastTime ? " · 最近活跃 " + it.lastTime : ""}` })
                     ]),
                     el("button", {
                       className: "btn btn-xs btn-soft",

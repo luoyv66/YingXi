@@ -321,8 +321,12 @@ def list_batch_candidates(
         }
 
     chats, _ = wx_archive.load_catalog()
-    existing_group_stems = {p.stem for p in person_profile._groups_dir().glob("*.md")}
-    existing_person_stems = {p.stem for p in person_profile._persons_dir().glob("*.md")}
+    existing_group_mtimes = {p.stem: int(p.stat().st_mtime) for p in person_profile._groups_dir().glob("*.md")}
+    existing_person_mtimes = {
+        p.stem: int(p.stat().st_mtime)
+        for p in person_profile._persons_dir().glob("*.md")
+        if p.name != "示例联系人.md"
+    }
 
     items = []
     for c in chats:
@@ -342,11 +346,18 @@ def list_batch_candidates(
 
         total_msgs = int(c.get("message_count") or 0)
         safe_clean = person_profile._safe_filename(clean)
+        card_mtime = 0
         if ctype == "group":
-            has_card = safe_clean in existing_group_stems
+            card_mtime = existing_group_mtimes.get(safe_clean, 0)
+            has_card = card_mtime > 0
             st_key = f"group::{clean}"
         else:
-            has_card = (safe_clean in existing_person_stems) or (person_profile.find_person_file(clean) is not None)
+            card_mtime = existing_person_mtimes.get(safe_clean, 0)
+            if card_mtime <= 0:
+                pf = person_profile.find_person_file(clean)
+                if pf and pf.is_file():
+                    card_mtime = int(pf.stat().st_mtime)
+            has_card = card_mtime > 0
             st_key = clean
 
         st = sync_state.get(st_key) or {}
@@ -363,14 +374,25 @@ def list_batch_candidates(
                 sess_last_ts = 0
 
         if has_card:
+            if not last_upd and card_mtime > 0:
+                last_upd = dt.datetime.fromtimestamp(card_mtime).strftime("%Y-%m-%d %H:%M")
+            eff_ts = last_ts or card_mtime
             if last_cnt > 0:
                 new_msgs = max(0, total_msgs - last_cnt)
-                if new_msgs == 0 and last_ts > 0 and sess_last_ts > last_ts + 60:
+                if new_msgs == 0 and eff_ts > 0 and sess_last_ts > eff_ts + 60:
                     new_msgs = 1
-            elif last_ts > 0 and sess_last_ts <= last_ts:
+            elif eff_ts > 0 and (sess_last_ts <= 0 or sess_last_ts <= eff_ts + 180):
                 new_msgs = 0
+            elif eff_ts > 0:
+                # Fallback when sync_state entry was missing: count only messages newer than .md mtime
+                try:
+                    local_msgs = wx_archive.get_messages(c)
+                    delta_cnt = sum(1 for m in local_msgs if person_profile._msg_ts(m) > eff_ts)
+                except Exception:
+                    delta_cnt = 1
+                new_msgs = max(1, delta_cnt)
             else:
-                new_msgs = 0 if last_upd else total_msgs
+                new_msgs = 0
         else:
             new_msgs = total_msgs
 
@@ -448,6 +470,7 @@ class TaskCenterEngine:
         self._profile_events: list[dict[str, Any]] = []  # ring buffer of recent completed profile updates for UI sync
         self._event_seq = 0
         self._started = False
+        self._overview_cache: tuple[float, dict[str, Any]] | None = None
 
     def _load_history(self) -> list[dict[str, Any]]:
         p = _history_file()
@@ -475,6 +498,13 @@ class TaskCenterEngine:
             if self._started:
                 return
             self._started = True
+        def _auto_reconcile_once() -> None:
+            try:
+                import person_profile
+                person_profile.reconcile_sync_state_from_vault()
+            except Exception:
+                pass
+        threading.Thread(target=_auto_reconcile_once, name="TaskSyncStateReconcile", daemon=True).start()
         threading.Thread(target=self._dispatcher_loop, name="TaskDispatcher", daemon=True).start()
         threading.Thread(target=self._scheduler_loop, name="TaskCronScheduler", daemon=True).start()
 
@@ -725,6 +755,8 @@ class TaskCenterEngine:
             if len(self._history) > 120:
                 self._history = self._history[:120]
             self._persist_history_unlocked()
+            if task.get("kind") in ("group_profile", "member_profile", "private_profile", "cross_person_synthesis", "chat_sync"):
+                self._overview_cache = None
             if profile_payload is not None:
                 self._event_seq += 1
                 self._profile_events.append({
@@ -1223,7 +1255,7 @@ class TaskCenterEngine:
             return {"ok": True, "addedCount": 0, "dedupedCount": 0, "message": "当前无满足增量门槛的待更新会话（0 消耗）"}
         return self.enqueue_tasks(picked, source=source)
 
-    def get_onboarding_overview(self) -> dict[str, Any]:
+    def get_onboarding_overview(self, force: bool = False) -> dict[str, Any]:
         """
         汇总全库冷启动建档进度（结合模式一分层与模式二总进度）：
         - 活跃群聊（达标总数 / 已建档 / 待首次建档）
@@ -1231,6 +1263,9 @@ class TaskCenterEngine:
         - 重点群核心成员（达标总数 / 已建档 / 待首次建档）
         以及保守的 Token 估算提示。
         """
+        now_ov = time.time()
+        if not force and self._overview_cache and (now_ov - self._overview_cache[0]) < 15.0:
+            return self._overview_cache[1]
         pol = load_sync_policy()
         grp_res = list_batch_candidates(mode="groups")
         prv_res = list_batch_candidates(mode="private")
@@ -1282,7 +1317,7 @@ class TaskCenterEngine:
         pending_all = len(grp_pending) + len(prv_pending) + mem_pending_cnt
         # 粗估：每群约 12k tokens、每私聊约 8k tokens、每核心群成员约 6k tokens
         est_tokens_k = len(grp_pending) * 12 + len(prv_pending) * 8 + mem_pending_cnt * 6
-        return {
+        res_ov = {
             "ok": True,
             "groups": {"total": grp_total, "done": grp_done, "pending": len(grp_pending), "estTokensK": len(grp_pending) * 12},
             "private": {"total": prv_total, "done": prv_done, "pending": len(prv_pending), "estTokensK": len(prv_pending) * 8},
@@ -1309,6 +1344,8 @@ class TaskCenterEngine:
                 "autoProfileTime": str(pol.get("autoProfileTime") or "23:00"),
             },
         }
+        self._overview_cache = (time.time(), res_ov)
+        return res_ov
 
     def enqueue_onboarding_tier(
         self,

@@ -269,6 +269,19 @@ window.__updateState = function(patch) {
 };
 
 let _taskPollInFlight = false;
+let _batchRefreshTimer = null;
+function scheduleBatchViewsRefresh() {
+  if (_batchRefreshTimer) clearTimeout(_batchRefreshTimer);
+  _batchRefreshTimer = setTimeout(() => {
+    _batchRefreshTimer = null;
+    if (typeof ensureOnboardingOverviewLoaded === "function" && (UI.module === "tasks" || (S.taskCenter && S.taskCenter.onboardingOverview))) {
+      ensureOnboardingOverviewLoaded(true);
+    }
+    if (UI.module === "tasks" && UI.tasksTab === "batch" && !S.taskCenter.candidatesLoading) {
+      ensureTaskCandidatesLoaded(true);
+    }
+  }, 1200);
+}
 async function pollTaskCenterState(forceRender = false) {
   if (_taskPollInFlight) return;
   _taskPollInFlight = true;
@@ -352,6 +365,9 @@ async function pollTaskCenterState(forceRender = false) {
 
     const nextRun = S.taskCenter.running.length;
     const nextQ = S.taskCenter.queued.length;
+    if (profileTouched || prevRun > nextRun) {
+      scheduleBatchViewsRefresh();
+    }
     if (forceRender || profileTouched || UI.module === "tasks" || prevRun !== nextRun || prevQ !== nextQ) {
       if (UI.isComposing) return;
       if ((isLiveMiniAppIframeActive() || isFocusedReadingActive()) && UI.module !== "tasks") {

@@ -11,14 +11,21 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as dt
+import fcntl
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
+
+_SYNC_STATE_LOCK = threading.Lock()
+_PERSON_IDX_LOCK = threading.Lock()
+_PERSON_IDX_CACHE: dict[str, Any] = {"sig": None, "map": {}}
 
 TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
@@ -474,20 +481,169 @@ def _sync_state_path() -> Path:
     return d / "profile_sync_state.json"
 
 
-def _load_sync_state() -> dict[str, Any]:
+def _sync_state_lock_path() -> Path:
+    p = _sync_state_path()
+    return p.parent / ".profile_sync_state.lock"
+
+
+def _read_sync_state_unlocked() -> dict[str, Any]:
     p = _sync_state_path()
     if not p.is_file():
         return {}
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
 
-def _save_sync_state(st: dict[str, Any]) -> None:
+def _write_sync_state_atomic_unlocked(st: dict[str, Any]) -> None:
     p = _sync_state_path()
-    with p.open("w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(st, ensure_ascii=False, indent=2) + "\n")
+    tmp = p.parent / f".profile_sync_state.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _load_sync_state() -> dict[str, Any]:
+    with _SYNC_STATE_LOCK:
+        return _read_sync_state_unlocked()
+
+
+def _save_sync_state(st: dict[str, Any]) -> None:
+    """Thread-safe & process-safe merge-and-atomic-replace save (never clobbers concurrent workers)."""
+    if not isinstance(st, dict):
+        return
+    with _SYNC_STATE_LOCK:
+        lock_p = _sync_state_lock_path()
+        with lock_p.open("a+", encoding="utf-8") as lfh:
+            fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
+            try:
+                cur = _read_sync_state_unlocked()
+                cur.update(st)
+                _write_sync_state_atomic_unlocked(cur)
+            finally:
+                fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+
+
+def _update_sync_state_entry(st_key: str, entry: dict[str, Any]) -> None:
+    """Atomically re-read fresh sync state from disk, update a single key, and replace."""
+    if not st_key or not isinstance(entry, dict):
+        return
+    with _SYNC_STATE_LOCK:
+        lock_p = _sync_state_lock_path()
+        with lock_p.open("a+", encoding="utf-8") as lfh:
+            fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
+            try:
+                cur = _read_sync_state_unlocked()
+                cur[st_key] = entry
+                _write_sync_state_atomic_unlocked(cur)
+            finally:
+                fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+
+
+def reconcile_sync_state_from_vault() -> dict[str, Any]:
+    """
+    Self-heal missing or incomplete entries in profile_sync_state.json from existing Obsidian
+    group & person .md archives on disk so previously archived chats never reappear as unbuilt
+    or fake-massive updates.
+    """
+    chats, _ = wx_archive.load_catalog()
+    existing_groups = {p.stem: p for p in _groups_dir().glob("*.md")}
+    existing_persons = {p.stem: p for p in _persons_dir().glob("*.md") if p.name != "示例联系人.md"}
+    repaired_groups = 0
+    repaired_persons = 0
+    patches: dict[str, dict[str, Any]] = {}
+
+    cur = _load_sync_state()
+    for c in chats:
+        ctype = str(c.get("chat_type") or "private")
+        title = str(c.get("title") or c.get("name") or c.get("username") or "").strip()
+        clean = _clean_chat_title(title)
+        if not clean:
+            continue
+        safe = _safe_filename(clean)
+        if ctype == "group":
+            md_path = existing_groups.get(safe)
+            st_key = f"group::{clean}"
+        else:
+            md_path = existing_persons.get(safe) or find_person_file(clean)
+            st_key = clean
+        if not md_path or not md_path.is_file():
+            continue
+
+        old = cur.get(st_key) if isinstance(cur.get(st_key), dict) else {}
+        md_mtime = int(md_path.stat().st_mtime)
+        total_msgs = int(c.get("message_count") or 0)
+        last_time_str = str(c.get("last_time") or "")
+        sess_last_ts = 0
+        if last_time_str:
+            try:
+                sess_last_ts = int(dt.datetime.strptime(last_time_str[:19], "%Y-%m-%d %H:%M:%S").timestamp())
+            except Exception:
+                sess_last_ts = 0
+
+        old_cnt = int(old.get("last_msg_count") or 0)
+        old_ts = int(old.get("last_msg_ts") or 0)
+        old_upd = str(old.get("last_updated") or "")
+        old_upd_ts = 0
+        if old_upd:
+            try:
+                old_upd_ts = int(dt.datetime.strptime(old_upd[:16], "%Y-%m-%d %H:%M").timestamp())
+            except Exception:
+                old_upd_ts = 0
+
+        missing_fields = not (old_cnt > 0 and old_ts > 0 and old_upd)
+        stale_mtime = bool(old_upd_ts > 0 and md_mtime > old_upd_ts + 300)
+        eff_profile_ts = max(md_mtime, old_upd_ts)
+        impossible_count_lag = bool(
+            total_msgs > old_cnt
+            and sess_last_ts > 0
+            and eff_profile_ts > 0
+            and sess_last_ts <= eff_profile_ts + 180
+        )
+        if not (missing_fields or stale_mtime or impossible_count_lag):
+            continue
+
+        if sess_last_ts <= 0 or sess_last_ts <= eff_profile_ts + 180:
+            est_cnt = max(total_msgs, old_cnt, 1)
+            est_ts = max(sess_last_ts, eff_profile_ts, old_ts)
+        else:
+            # Session received newer messages after the archive file was written; count only post-mtime delta
+            try:
+                local_msgs = wx_archive.get_messages(c)
+                delta = sum(1 for m in local_msgs if _msg_ts(m) > eff_profile_ts)
+            except Exception:
+                delta = 1
+            delta = max(1, delta)
+            est_cnt = max(1, total_msgs - delta) if total_msgs > delta else max(1, old_cnt or 1)
+            est_ts = max(eff_profile_ts, old_ts)
+
+        new_upd = (
+            dt.datetime.fromtimestamp(md_mtime).strftime("%Y-%m-%d %H:%M")
+            if (stale_mtime or not old_upd)
+            else old_upd
+        )
+        patches[st_key] = {
+            "chat_name": str(old.get("chat_name") or title),
+            "member_name": str(old.get("member_name") or ""),
+            "last_msg_ts": est_ts,
+            "last_msg_count": est_cnt,
+            "last_updated": new_upd,
+            "engine": str(old.get("engine") or "vault_reconciled"),
+        }
+        if ctype == "group":
+            repaired_groups += 1
+        else:
+            repaired_persons += 1
+
+    if patches:
+        _save_sync_state(patches)
+    return {
+        "ok": True,
+        "repairedGroups": repaired_groups,
+        "repairedPersons": repaired_persons,
+        "totalRepaired": len(patches),
+    }
 
 
 def _clean_chat_title(chat_name: str) -> str:
@@ -728,6 +884,47 @@ def build_default_body(title: str, remark: str, today: str) -> str:
 """
 
 
+def _get_person_name_index() -> dict[str, Path]:
+    """Cached O(1) lookup index for 01_关系库/人物/*.md (stem, wechat_remark, aliases)."""
+    pdir = _persons_dir()
+    try:
+        entries = [
+            (p, p.stat().st_mtime_ns)
+            for p in pdir.glob("*.md")
+            if p.name != "示例联系人.md"
+        ]
+    except Exception:
+        entries = []
+    sig = (str(pdir), len(entries), max((mt for _, mt in entries), default=0))
+    with _PERSON_IDX_LOCK:
+        if _PERSON_IDX_CACHE.get("sig") == sig and isinstance(_PERSON_IDX_CACHE.get("map"), dict):
+            return _PERSON_IDX_CACHE["map"]
+
+    idx: dict[str, Path] = {}
+    for f, _ in sorted(entries, key=lambda x: x[0].name):
+        stem_low = f.stem.lower()
+        idx.setdefault(stem_low, f)
+        try:
+            # Read only frontmatter header (first 2KB is enough for YAML properties)
+            with f.open("r", encoding="utf-8", errors="ignore") as fh:
+                head = fh.read(2048)
+            props, _ = parse_frontmatter(head)
+            rmk = str(props.get("wechat_remark") or "").strip().lower()
+            if rmk:
+                idx.setdefault(rmk, f)
+            for a in (props.get("aliases") or []):
+                al = str(a).strip().lower()
+                if al:
+                    idx.setdefault(al, f)
+        except Exception:
+            continue
+
+    with _PERSON_IDX_LOCK:
+        _PERSON_IDX_CACHE["sig"] = sig
+        _PERSON_IDX_CACHE["map"] = idx
+    return idx
+
+
 def find_person_file(chat_name: str) -> Path | None:
     clean = _clean_chat_title(chat_name)
     if not clean:
@@ -737,20 +934,10 @@ def find_person_file(chat_name: str) -> Path | None:
     if direct.is_file():
         return direct
     low = clean.lower()
-    for f in sorted(pdir.glob("*.md")):
-        if f.name == "示例联系人.md":
-            continue
-        if f.stem.lower() == low:
-            return f
-        try:
-            props, _ = parse_frontmatter(f.read_text(encoding="utf-8", errors="ignore"))
-            if str(props.get("wechat_remark") or "").strip().lower() == low:
-                return f
-            aliases = [str(a).strip().lower() for a in (props.get("aliases") or [])]
-            if low in aliases:
-                return f
-        except Exception:
-            continue
+    idx = _get_person_name_index()
+    hit = idx.get(low)
+    if hit and hit.is_file():
+        return hit
     return None
 
 
@@ -1056,6 +1243,11 @@ def get_profile(chat_name: str, member_name: str = "") -> dict[str, Any]:
         st = sync_state.get(st_key) or {}
         last_synced_ts = int(st.get("last_msg_ts") or 0)
         last_updated = str(st.get("last_updated") or "")
+        if gf.is_file() and last_synced_ts <= 0:
+            md_mtime = int(gf.stat().st_mtime)
+            last_synced_ts = md_mtime
+            if not last_updated:
+                last_updated = dt.datetime.fromtimestamp(md_mtime).strftime("%Y-%m-%d %H:%M")
         new_msgs = sum(1 for m in msgs if _msg_ts(m) > last_synced_ts) if last_synced_ts > 0 else total_msgs
 
         if gf.is_file():
@@ -1138,9 +1330,14 @@ def get_profile(chat_name: str, member_name: str = "") -> dict[str, Any]:
     st = sync_state.get(st_key) or sync_state.get(target_person) or {}
     last_synced_ts = int(st.get("last_msg_ts") or 0)
     last_updated = str(st.get("last_updated") or "")
+    if f and f.is_file() and last_synced_ts <= 0:
+        md_mtime = int(f.stat().st_mtime)
+        last_synced_ts = md_mtime
+        if not last_updated:
+            last_updated = dt.datetime.fromtimestamp(md_mtime).strftime("%Y-%m-%d %H:%M")
     if last_synced_ts > 0:
         new_msgs = sum(1 for m in person_msgs if _msg_ts(m) > last_synced_ts)
-        if new_msgs == 0 and latest_ts > last_synced_ts:
+        if new_msgs == 0 and latest_ts > last_synced_ts + 180:
             new_msgs = 1
     else:
         new_msgs = total_msgs
@@ -1581,15 +1778,16 @@ def ai_synthesize_cross_person(
         cross_synthesis_patch=cs_patch,
     )
 
-    sync_state = _load_sync_state()
-    sync_state[f"xperson::{real_cname}"] = {
-        "canonical_name": real_cname,
-        "scene_count": len(scenes),
-        "total_msgs": total_msgs,
-        "last_updated": cs_patch["updated_at"],
-        "engine": used_eng,
-    }
-    _save_sync_state(sync_state)
+    _update_sync_state_entry(
+        f"xperson::{real_cname}",
+        {
+            "canonical_name": real_cname,
+            "scene_count": len(scenes),
+            "total_msgs": total_msgs,
+            "last_updated": cs_patch["updated_at"],
+            "engine": used_eng,
+        },
+    )
     _prog(100, f"已完成「{real_cname}」跨 {len(scenes)} 个场域综合剖析")
     return {
         "ok": True,
@@ -1745,11 +1943,22 @@ def ai_update_profile(
             group_eval_patch=parsed.get("groupEval") or {},
             timeline_note=str(parsed.get("timeline_note") or "").strip(),
         )
-        sync_state[st_key] = {
-            "chat_name": chat_name, "last_msg_ts": latest_real_ts, "last_msg_count": db_total_all or analyzed_cnt,
-            "last_updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"), "engine": used_eng,
-        }
-        _save_sync_state(sync_state)
+        eff_total_cnt = max(
+            int(db_total_all or 0),
+            int(meta.get("totalMsgs") or 0),
+            int((chat_meta or {}).get("message_count") or 0),
+            int(analyzed_cnt or 0),
+        )
+        _update_sync_state_entry(
+            st_key,
+            {
+                "chat_name": chat_name,
+                "last_msg_ts": latest_real_ts or int(time.time()),
+                "last_msg_count": eff_total_cnt,
+                "last_updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "engine": used_eng,
+            },
+        )
         return {"ok": True, "skipped": False, "engine": used_eng, "mode": mode_desc, "analyzedMsgs": analyzed_cnt, "profile": get_profile(chat_name, member_name="")}
 
     # 分流 B：个人深度识人剖析（私聊全库 OR 群成员主观视角全库，均支持去噪 + 自动分段缓存 Map-Reduce）
@@ -1901,15 +2110,23 @@ def ai_update_profile(
         member_name=member,
     )
 
-    sync_state[st_key] = {
-        "chat_name": chat_name,
-        "member_name": member,
-        "last_msg_ts": latest_real_ts,
-        "last_msg_count": db_total_all or analyzed_cnt,
-        "last_updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "engine": used_eng,
-    }
-    _save_sync_state(sync_state)
+    eff_total_cnt_p = max(
+        int(db_total_all or 0) if kind != "member" else 0,
+        int(meta.get("totalMsgs") or 0),
+        int((chat_meta or {}).get("message_count") or 0) if kind != "member" else 0,
+        int(analyzed_cnt or 0),
+    )
+    _update_sync_state_entry(
+        st_key,
+        {
+            "chat_name": chat_name,
+            "member_name": member,
+            "last_msg_ts": latest_real_ts or int(time.time()),
+            "last_msg_count": eff_total_cnt_p,
+            "last_updated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "engine": used_eng,
+        },
+    )
     updated = get_profile(chat_name, member_name=member)
     return {"ok": True, "skipped": False, "engine": used_eng, "mode": mode_desc, "analyzedMsgs": analyzed_cnt, "profile": updated}
 
